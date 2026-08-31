@@ -82,7 +82,12 @@ export default function TransferCenter() {
   };
 
   // Solidity guards mirroring:
-  // 1. requestTransfer() requires state == IN_CUSTODY AND msg.sender == currentCustodian
+  // 1. requestTransfer() requires state IN_CUSTODY or RECEIVED AND msg.sender == currentCustodian
+  const canRequestTransferFromState = Boolean(
+    selectedEvidence &&
+    (selectedEvidence.state === 'IN_CUSTODY' || selectedEvidence.state === 'RECEIVED')
+  );
+
   const isCurrentCustodianActive = Boolean(
     activeIdentity &&
     selectedEvidence &&
@@ -91,7 +96,7 @@ export default function TransferCenter() {
 
   const isStage1Enabled = Boolean(
     selectedEvidence &&
-    selectedEvidence.state === 'IN_CUSTODY' &&
+    canRequestTransferFromState &&
     selectedEvidence.pendingTransferId === 0 &&
     isCurrentCustodianActive &&
     !actionLoading
@@ -301,13 +306,13 @@ export default function TransferCenter() {
                 <div className="text-sm font-semibold text-white">
                   {selectedEvidence.state === 'TRANSFER_REQUESTED'
                     ? (pendingTransfer ? resolveAddress(pendingTransfer.recipient) : 'Awaiting Acknowledgement')
-                    : selectedEvidence.state === 'IN_CUSTODY'
+                    : canRequestTransferFromState
                     ? recipientName
                     : '—'}
                 </div>
                 <div className="text-[10px] text-slate-500">
                   {selectedEvidence.state === 'TRANSFER_REQUESTED' ? 'Must call acceptTransfer()' :
-                   selectedEvidence.state === 'IN_CUSTODY' ? 'Nominated for Stage 1' : 'No active transfer'}
+                   canRequestTransferFromState ? 'Nominated for Stage 1' : 'No active transfer'}
                 </div>
               </div>
             </div>
@@ -340,12 +345,11 @@ export default function TransferCenter() {
                       CUSTODY RECEIVED BY {resolveAddress(selectedEvidence.currentCustodian)}
                     </div>
                     <div className="text-slate-300 text-[11px] mt-0.5">
-                      Custody transfer lifecycle complete. Neither transfer request nor acceptance is permitted in RECEIVED state.
+                      Current custodian may request an onward transfer (Lab → Analyst) or, if the custodian is a Forensic Analyst, begin analysis.
                     </div>
                   </div>
                 </div>
 
-                {/* If active identity is current custodian and has FORENSIC_ANALYST role, show Begin Analysis button */}
                 {canBeginAnalysisInReceived ? (
                   <button
                     onClick={handleBeginAnalysis}
@@ -356,7 +360,7 @@ export default function TransferCenter() {
                   </button>
                 ) : isCurrentCustodianActive ? (
                   <span className="text-[11px] text-amber-300 italic shrink-0">
-                    (Switch to FORENSIC_ANALYST role to begin analysis)
+                    (Onward transfer to Forensic Analyst, then begin analysis)
                   </span>
                 ) : null}
               </div>
@@ -385,7 +389,7 @@ export default function TransferCenter() {
                 <h3 className="text-xs uppercase tracking-[0.2em] font-bold text-slate-300">
                   Stage 1: Request Transfer
                 </h3>
-                <span className="text-[10px] text-slate-500 font-mono">Requires IN_CUSTODY State</span>
+                <span className="text-[10px] text-slate-500 font-mono">Requires IN_CUSTODY or RECEIVED</span>
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed">
@@ -399,8 +403,8 @@ export default function TransferCenter() {
                     Stage 1 Unavailable
                   </div>
                   <div>
-                    {selectedEvidence.state !== 'IN_CUSTODY' ? (
-                      <span>Current state <strong>{selectedEvidence.state}</strong> does not permit transfer requests. Contract requires <strong>IN_CUSTODY</strong>.</span>
+                    {!canRequestTransferFromState ? (
+                      <span>Current state <strong>{selectedEvidence.state}</strong> does not permit transfer requests. Contract requires <strong>IN_CUSTODY</strong> or <strong>RECEIVED</strong>.</span>
                     ) : !isCurrentCustodianActive ? (
                       <span>Active identity <strong>({activeIdentity?.name})</strong> is not the current custodian <strong>({resolveAddress(selectedEvidence.currentCustodian)})</strong>.</span>
                     ) : (

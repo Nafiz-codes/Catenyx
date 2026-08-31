@@ -350,13 +350,21 @@ export default function EvidencePassport() {
                   )}
 
                   {evidence.state === 'RECEIVED' && (
-                    <button
-                      onClick={() => handleLifecycleAction('beginAnalysis')}
-                      disabled={actionLoading}
-                      className="w-full py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold uppercase tracking-wider shadow-lg shadow-violet-600/20 cursor-pointer"
-                    >
-                      Begin Forensic Analysis →
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => navigate('/transfer')}
+                        className="w-full py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold uppercase tracking-wider shadow-lg shadow-amber-600/20 cursor-pointer"
+                      >
+                        Initiate Onward Custody Transfer →
+                      </button>
+                      <button
+                        onClick={() => handleLifecycleAction('beginAnalysis')}
+                        disabled={actionLoading}
+                        className="w-full py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold uppercase tracking-wider shadow-lg shadow-violet-600/20 cursor-pointer"
+                      >
+                        Begin Forensic Analysis →
+                      </button>
+                    </div>
                   )}
 
                   {evidence.state === 'UNDER_ANALYSIS' && (

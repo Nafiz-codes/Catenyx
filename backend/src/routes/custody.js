@@ -72,7 +72,7 @@ router.post("/assign", async (req, res) => {
 
 /**
  * POST /api/custody/transfer/request
- * Request a custody transfer (transitions IN_CUSTODY → TRANSFER_REQUESTED).
+ * Request a custody transfer (IN_CUSTODY or RECEIVED → TRANSFER_REQUESTED).
  * Body: { identity, evidenceId, recipientName }
  */
 router.post("/transfer/request", async (req, res) => {

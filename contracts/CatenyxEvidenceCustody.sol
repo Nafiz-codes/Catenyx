@@ -89,7 +89,10 @@ contract CatenyxEvidenceCustody {
 
     function requestTransfer(bytes32 evidenceId, address recipient) external evidenceExists(evidenceId) {
         Evidence storage item = evidenceById[evidenceId];
-        if (item.state != EvidenceState.IN_CUSTODY) revert InvalidState(EvidenceState.IN_CUSTODY, item.state);
+        // IN_CUSTODY: first hop (e.g. Investigator → Lab). RECEIVED: onward hop (e.g. Lab → Analyst).
+        if (item.state != EvidenceState.IN_CUSTODY && item.state != EvidenceState.RECEIVED) {
+            revert InvalidState(EvidenceState.IN_CUSTODY, item.state);
+        }
         if (msg.sender != item.currentCustodian) revert Unauthorized();
         if (!isCustodyParticipant(recipient) || recipient == msg.sender) revert InvalidRecipient(recipient);
         if (item.pendingTransferId != 0) revert TransferAlreadyPending(evidenceId);

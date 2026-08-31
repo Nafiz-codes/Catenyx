@@ -25,6 +25,16 @@ describe("CatenyxEvidenceCustody", function () {
   }
   async function inCustody(id = evidenceId) { await register(id); await custody.connect(investigator).assignInitialCustody(id); }
   async function received(id = evidenceId) { await inCustody(id); await custody.connect(investigator).requestTransfer(id, analyst.address); await custody.connect(analyst).acceptTransfer(1); }
+  async function receivedByLab(id = evidenceId) {
+    await inCustody(id);
+    await custody.connect(investigator).requestTransfer(id, lab.address);
+    await custody.connect(lab).acceptTransfer(1);
+  }
+  async function receivedByAnalystViaLab(id = evidenceId) {
+    await receivedByLab(id);
+    await custody.connect(lab).requestTransfer(id, analyst.address);
+    await custody.connect(analyst).acceptTransfer(2);
+  }
   async function analysisComplete(id = evidenceId) { await received(id); await custody.connect(analyst).beginAnalysis(id); await custody.connect(analyst).completeAnalysis(id); }
 
   it("TC-01 registers authorized evidence in REGISTERED state", async function () {
@@ -58,4 +68,62 @@ describe("CatenyxEvidenceCustody", function () {
   it("TC-23 keeps the registered evidence hash unchanged through the complete lifecycle", async function () { await analysisComplete(); await custody.connect(analyst).archiveEvidence(evidenceId); const item = await custody.getEvidence(evidenceId); expect(item.evidenceHash).to.equal(evidenceHash); expect(await custody.verifyIntegrity(evidenceId, evidenceHash)).to.equal(true); });
   it("TC-24 reports a SHA-256 fingerprint for modified evidence as a mismatch", async function () { await register(); const modifiedHash = ethers.sha256(ethers.toUtf8Bytes("modified evidence")); expect(await custody.verifyIntegrity(evidenceId, modifiedHash)).to.equal(false); });
   it("TC-25 rejects participant-role modification by a non-administrator", async function () { await expect(custody.connect(attacker).setParticipantRole(attacker.address, ROLES.INVESTIGATOR, true)).to.be.revertedWithCustomError(custody, "Unauthorized"); });
+  it("TC-26 permits Lab to request onward transfer from RECEIVED", async function () {
+    await receivedByLab();
+    await expect(custody.connect(lab).requestTransfer(evidenceId, analyst.address)).to.emit(custody, "TransferRequested");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.TRANSFER_REQUESTED);
+    expect(item.currentCustodian).to.equal(lab.address);
+    expect(item.pendingTransferId).to.equal(2n);
+  });
+  it("TC-27 transfers Lab custody to Analyst only after Analyst accepts", async function () {
+    await receivedByLab();
+    await custody.connect(lab).requestTransfer(evidenceId, analyst.address);
+    expect((await custody.getEvidence(evidenceId)).currentCustodian).to.equal(lab.address);
+    await expect(custody.connect(analyst).acceptTransfer(2)).to.emit(custody, "TransferAccepted");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.RECEIVED);
+    expect(item.currentCustodian).to.equal(analyst.address);
+    expect(item.pendingTransferId).to.equal(0n);
+  });
+  it("TC-28 rejects Lab beginAnalysis while holding RECEIVED custody", async function () {
+    await receivedByLab();
+    await expect(custody.connect(lab).beginAnalysis(evidenceId)).to.be.revertedWithCustomError(custody, "Unauthorized");
+  });
+  it("TC-29 rejects Analyst beginAnalysis before Lab transfers custody", async function () {
+    await receivedByLab();
+    await expect(custody.connect(analyst).beginAnalysis(evidenceId)).to.be.revertedWithCustomError(custody, "Unauthorized");
+  });
+  it("TC-30 rejects a non-custodian transfer request from Lab RECEIVED state", async function () {
+    await receivedByLab();
+    await expect(custody.connect(attacker).requestTransfer(evidenceId, analyst.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(investigator).requestTransfer(evidenceId, analyst.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+  });
+  it("TC-31 rejects an unauthorized recipient on Lab onward transfer", async function () {
+    await receivedByLab();
+    await expect(custody.connect(lab).requestTransfer(evidenceId, attacker.address)).to.be.revertedWithCustomError(custody, "InvalidRecipient");
+  });
+  it("TC-32 rejects wrong-recipient acceptance of Lab → Analyst transfer", async function () {
+    await receivedByLab();
+    await custody.connect(lab).requestTransfer(evidenceId, analyst.address);
+    await expect(custody.connect(investigator).acceptTransfer(2)).to.be.revertedWithCustomError(custody, "NotDesignatedRecipient");
+  });
+  it("TC-33 completes Investigator → Lab → Analyst → analysis → archive", async function () {
+    await receivedByAnalystViaLab();
+    await expect(custody.connect(analyst).beginAnalysis(evidenceId)).to.emit(custody, "AnalysisStarted");
+    await expect(custody.connect(analyst).completeAnalysis(evidenceId)).to.emit(custody, "AnalysisCompleted");
+    await expect(custody.connect(analyst).archiveEvidence(evidenceId)).to.emit(custody, "EvidenceArchived");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.ARCHIVED);
+    expect(item.currentCustodian).to.equal(analyst.address);
+    expect(item.evidenceHash).to.equal(evidenceHash);
+  });
+  it("TC-34 still rejects requestTransfer from UNDER_ANALYSIS and ARCHIVED", async function () {
+    await receivedByAnalystViaLab();
+    await custody.connect(analyst).beginAnalysis(evidenceId);
+    await expect(custody.connect(analyst).requestTransfer(evidenceId, lab.address)).to.be.revertedWithCustomError(custody, "InvalidState");
+    await custody.connect(analyst).completeAnalysis(evidenceId);
+    await custody.connect(analyst).archiveEvidence(evidenceId);
+    await expect(custody.connect(analyst).requestTransfer(evidenceId, lab.address)).to.be.revertedWithCustomError(custody, "InvalidState");
+  });
 });
