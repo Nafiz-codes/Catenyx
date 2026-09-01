@@ -4,11 +4,11 @@ const { ethers } = require("hardhat");
 describe("CatenyxEvidenceCustody", function () {
   const STATES = { REGISTERED: 0n, IN_CUSTODY: 1n, TRANSFER_REQUESTED: 2n, RECEIVED: 3n, UNDER_ANALYSIS: 4n, ANALYSIS_COMPLETE: 5n, ARCHIVED: 6n };
   const ROLES = { INVESTIGATOR: 0, FORENSIC_LAB: 1, FORENSIC_ANALYST: 2, AUDITOR: 3 };
-  let custody, admin, investigator, lab, analyst, auditor, attacker;
+  let custody, admin, investigator, lab, analyst, auditor, attacker, adminB;
   let evidenceId, evidenceHash;
 
   beforeEach(async function () {
-    [admin, investigator, lab, analyst, auditor, attacker] = await ethers.getSigners();
+    [admin, investigator, lab, analyst, auditor, attacker, adminB] = await ethers.getSigners();
     custody = await ethers.deployContract("CatenyxEvidenceCustody");
     await Promise.all([
       custody.setParticipantRole(investigator.address, ROLES.INVESTIGATOR, true),
@@ -125,5 +125,273 @@ describe("CatenyxEvidenceCustody", function () {
     await custody.connect(analyst).completeAnalysis(evidenceId);
     await custody.connect(analyst).archiveEvidence(evidenceId);
     await expect(custody.connect(analyst).requestTransfer(evidenceId, lab.address)).to.be.revertedWithCustomError(custody, "InvalidState");
+  });
+
+  it("TC-35 permits the current custodian to cancel a pending transfer", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    const tx = await custody.connect(investigator).cancelTransfer(1);
+    await expect(tx).to.emit(custody, "TransferCancelled");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.IN_CUSTODY);
+    expect(item.pendingTransferId).to.equal(0n);
+    const transfer = await custody.getTransfer(1);
+    expect(transfer.cancelled).to.equal(true);
+    expect(transfer.accepted).to.equal(false);
+  });
+
+  it("TC-36 rejects cancellation by unauthorized actors", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await expect(custody.connect(attacker).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(lab).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(analyst).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(auditor).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.TRANSFER_REQUESTED);
+    expect(item.currentCustodian).to.equal(investigator.address);
+  });
+
+  it("TC-37 rejects cancellation after the recipient has accepted", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(lab).acceptTransfer(1);
+    await expect(custody.connect(investigator).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyAccepted");
+    await expect(custody.connect(lab).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyAccepted");
+  });
+
+  it("TC-38 rejects cancellation when no pending transfer exists", async function () {
+    await inCustody();
+    await expect(custody.connect(investigator).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "TransferNotFound");
+    await expect(custody.connect(investigator).cancelTransfer(99)).to.be.revertedWithCustomError(custody, "TransferNotFound");
+  });
+
+  it("TC-39 keeps evidence with the current custodian after cancellation", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(investigator).cancelTransfer(1);
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.currentCustodian).to.equal(investigator.address);
+    expect(item.state).to.equal(STATES.IN_CUSTODY);
+  });
+
+  it("TC-40 restores RECEIVED after cancelling an onward Lab transfer", async function () {
+    await receivedByLab();
+    await custody.connect(lab).requestTransfer(evidenceId, analyst.address);
+    expect((await custody.getEvidence(evidenceId)).state).to.equal(STATES.TRANSFER_REQUESTED);
+    await custody.connect(lab).cancelTransfer(2);
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.RECEIVED);
+    expect(item.currentCustodian).to.equal(lab.address);
+    expect(item.pendingTransferId).to.equal(0n);
+  });
+
+  it("TC-41 allows a new transfer after cancellation and rejects the cancelled request", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(investigator).cancelTransfer(1);
+    await expect(custody.connect(investigator).requestTransfer(evidenceId, lab.address)).to.emit(custody, "TransferRequested");
+    expect((await custody.getEvidence(evidenceId)).state).to.equal(STATES.TRANSFER_REQUESTED);
+    expect((await custody.getEvidence(evidenceId)).pendingTransferId).to.equal(2n);
+    await expect(custody.connect(lab).acceptTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyCancelled");
+    await expect(custody.connect(lab).acceptTransfer(2)).to.emit(custody, "TransferAccepted");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.RECEIVED);
+    expect(item.currentCustodian).to.equal(lab.address);
+  });
+
+  it("TC-42 emits TransferCancelled with transfer ID, evidence ID, actor, and timestamp", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    const tx = await custody.connect(investigator).cancelTransfer(1);
+    const receipt = await tx.wait();
+    const parsed = receipt.logs.map((log) => {
+      try { return custody.interface.parseLog(log); } catch { return null; }
+    }).find((p) => p && p.name === "TransferCancelled");
+    expect(parsed).to.not.equal(undefined);
+    expect(parsed.args.transferId).to.equal(1n);
+    expect(parsed.args.evidenceId).to.equal(evidenceId);
+    expect(parsed.args.actor).to.equal(investigator.address);
+    expect(parsed.args.timestamp).to.be.gt(0n);
+  });
+
+  it("TC-43 rejects a second cancellation of the same transfer", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(investigator).cancelTransfer(1);
+    await expect(custody.connect(investigator).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyCancelled");
+  });
+
+  it("TC-44 existing bilateral transfer still works after the cancel path exists", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await expect(custody.connect(lab).acceptTransfer(1)).to.emit(custody, "TransferAccepted");
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.RECEIVED);
+    expect(item.currentCustodian).to.equal(lab.address);
+  });
+
+  it("TC-45 full path: cancel then new transfer then Lab→Analyst analysis archive", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(investigator).cancelTransfer(1);
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await expect(custody.connect(lab).acceptTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyCancelled");
+    await custody.connect(lab).acceptTransfer(2);
+    await custody.connect(lab).requestTransfer(evidenceId, analyst.address);
+    await custody.connect(analyst).acceptTransfer(3);
+    await custody.connect(analyst).beginAnalysis(evidenceId);
+    await custody.connect(analyst).completeAnalysis(evidenceId);
+    await custody.connect(analyst).archiveEvidence(evidenceId);
+    const item = await custody.getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.ARCHIVED);
+    expect(item.currentCustodian).to.equal(analyst.address);
+    await expect(custody.connect(lab).acceptTransfer(1)).to.be.revertedWithCustomError(custody, "TransferAlreadyCancelled");
+  });
+
+  it("TC-46 rotates administrator from the current administrator", async function () {
+    expect(await custody.administrator()).to.equal(admin.address);
+    await expect(custody.connect(admin).transferAdministrator(adminB.address)).to.emit(custody, "AdministratorTransferred");
+    expect(await custody.administrator()).to.equal(adminB.address);
+  });
+
+  it("TC-47 rejects administrator rotation by non-administrators", async function () {
+    await expect(custody.connect(attacker).transferAdministrator(attacker.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(investigator).transferAdministrator(investigator.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(adminB).transferAdministrator(adminB.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    expect(await custody.administrator()).to.equal(admin.address);
+  });
+
+  it("TC-48 rejects rotation to the zero address", async function () {
+    await expect(custody.connect(admin).transferAdministrator(ethers.ZeroAddress)).to.be.revertedWithCustomError(custody, "InvalidAdministrator");
+    expect(await custody.administrator()).to.equal(admin.address);
+  });
+
+  it("TC-49 revokes role-management authority from the previous administrator immediately", async function () {
+    await custody.connect(admin).transferAdministrator(adminB.address);
+    await expect(custody.connect(admin).setParticipantRole(attacker.address, ROLES.INVESTIGATOR, true)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(admin).transferAdministrator(admin.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+  });
+
+  it("TC-50 grants role-management authority to the new administrator", async function () {
+    const extra = attacker;
+    await custody.connect(admin).transferAdministrator(adminB.address);
+    await expect(custody.connect(adminB).setParticipantRole(extra.address, ROLES.INVESTIGATOR, true)).to.emit(custody, "ParticipantRoleUpdated");
+    expect(await custody.hasRole(extra.address, ROLES.INVESTIGATOR)).to.equal(true);
+    await expect(custody.connect(adminB).setParticipantRole(extra.address, ROLES.INVESTIGATOR, false)).to.emit(custody, "ParticipantRoleUpdated");
+    expect(await custody.hasRole(extra.address, ROLES.INVESTIGATOR)).to.equal(false);
+  });
+
+  it("TC-51 keeps custody lifecycle and admin bypass protections after rotation", async function () {
+    await custody.connect(admin).transferAdministrator(adminB.address);
+    await receivedByAnalystViaLab();
+    await custody.connect(analyst).beginAnalysis(evidenceId);
+    await custody.connect(analyst).completeAnalysis(evidenceId);
+    await custody.connect(analyst).archiveEvidence(evidenceId);
+    expect((await custody.getEvidence(evidenceId)).state).to.equal(STATES.ARCHIVED);
+    await expect(custody.connect(adminB).registerEvidence(ethers.id("admin-bypass"), "CASE", evidenceHash, "File", investigator.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(adminB).assignInitialCustody(evidenceId)).to.be.revertedWithCustomError(custody, "InvalidState");
+    await expect(custody.connect(attacker).setParticipantRole(attacker.address, ROLES.INVESTIGATOR, true)).to.be.revertedWithCustomError(custody, "Unauthorized");
+  });
+
+  it("TC-52 emits AdministratorTransferred with previous admin, new admin, and timestamp", async function () {
+    const tx = await custody.connect(admin).transferAdministrator(adminB.address);
+    const receipt = await tx.wait();
+    const parsed = receipt.logs.map((log) => {
+      try { return custody.interface.parseLog(log); } catch { return null; }
+    }).find((p) => p && p.name === "AdministratorTransferred");
+    expect(parsed).to.not.equal(undefined);
+    expect(parsed.args.previousAdministrator).to.equal(admin.address);
+    expect(parsed.args.newAdministrator).to.equal(adminB.address);
+    expect(parsed.args.timestamp).to.be.gt(0n);
+  });
+
+  it("TC-53 supports repeated administrator rotation", async function () {
+    await custody.connect(admin).transferAdministrator(adminB.address);
+    expect(await custody.administrator()).to.equal(adminB.address);
+    await custody.connect(adminB).transferAdministrator(attacker.address);
+    expect(await custody.administrator()).to.equal(attacker.address);
+    await expect(custody.connect(adminB).setParticipantRole(lab.address, ROLES.FORENSIC_LAB, false)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(attacker).setParticipantRole(lab.address, ROLES.FORENSIC_LAB, false)).to.emit(custody, "ParticipantRoleUpdated");
+    expect(await custody.hasRole(lab.address, ROLES.FORENSIC_LAB)).to.equal(false);
+    await custody.connect(attacker).setParticipantRole(lab.address, ROLES.FORENSIC_LAB, true);
+  });
+
+  it("TC-54 Auditor can read evidence metadata", async function () {
+    await register();
+    const item = await custody.connect(auditor).getEvidence(evidenceId);
+    expect(item.id).to.equal(evidenceId);
+    expect(item.caseId).to.equal("CASE-2026-001");
+    expect(item.evidenceType).to.equal("Disk image");
+    expect(item.evidenceHash).to.equal(evidenceHash);
+    expect(item.state).to.equal(STATES.REGISTERED);
+    expect(item.currentCustodian).to.equal(investigator.address);
+    expect(item.registeredAt).to.be.gt(0n);
+    expect(await custody.connect(auditor).verifyIntegrity(evidenceId, evidenceHash)).to.equal(true);
+    expect(await custody.connect(auditor).hasRole(auditor.address, ROLES.AUDITOR)).to.equal(true);
+    expect(await custody.connect(auditor).isCustodyParticipant(auditor.address)).to.equal(false);
+  });
+
+  it("TC-55 Auditor can inspect custody and transfer history from events", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(investigator).cancelTransfer(1);
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(lab).acceptTransfer(2);
+    const requested = await custody.connect(auditor).queryFilter(custody.filters.TransferRequested(null, evidenceId));
+    const accepted = await custody.connect(auditor).queryFilter(custody.filters.TransferAccepted(null, evidenceId));
+    const cancelled = await custody.connect(auditor).queryFilter(custody.filters.TransferCancelled(null, evidenceId));
+    const transitions = await custody.connect(auditor).queryFilter(custody.filters.StateTransition(evidenceId));
+    expect(requested.length).to.equal(2);
+    expect(cancelled.length).to.equal(1);
+    expect(accepted.length).to.equal(1);
+    expect(transitions.length).to.be.gte(4);
+    const transfer = await custody.connect(auditor).getTransfer(1);
+    expect(transfer.cancelled).to.equal(true);
+    expect(transfer.accepted).to.equal(false);
+  });
+
+  it("TC-56 Auditor cannot perform any state-changing protocol operation", async function () {
+    await expect(custody.connect(auditor).registerEvidence(ethers.id("aud-reg"), "CASE", evidenceHash, "File", investigator.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await register();
+    await expect(custody.connect(auditor).assignInitialCustody(evidenceId)).to.be.revertedWithCustomError(custody, "NotDesignatedInitialCustodian");
+    await custody.connect(investigator).assignInitialCustody(evidenceId);
+    await expect(custody.connect(auditor).requestTransfer(evidenceId, lab.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await expect(custody.connect(auditor).acceptTransfer(1)).to.be.revertedWithCustomError(custody, "NotDesignatedRecipient");
+    await expect(custody.connect(auditor).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await custody.connect(lab).acceptTransfer(1);
+    await custody.connect(lab).requestTransfer(evidenceId, analyst.address);
+    await custody.connect(analyst).acceptTransfer(2);
+    await expect(custody.connect(auditor).beginAnalysis(evidenceId)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await custody.connect(analyst).beginAnalysis(evidenceId);
+    await expect(custody.connect(auditor).completeAnalysis(evidenceId)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await custody.connect(analyst).completeAnalysis(evidenceId);
+    await expect(custody.connect(auditor).archiveEvidence(evidenceId)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(auditor).setParticipantRole(attacker.address, ROLES.INVESTIGATOR, true)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await expect(custody.connect(auditor).transferAdministrator(auditor.address)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    expect((await custody.getEvidence(evidenceId)).state).to.equal(STATES.ANALYSIS_COMPLETE);
+    expect(await custody.administrator()).to.equal(admin.address);
+  });
+
+  it("TC-57 Investigator → Lab → Analyst → archive still works with Auditor present", async function () {
+    await receivedByAnalystViaLab();
+    await custody.connect(analyst).beginAnalysis(evidenceId);
+    await custody.connect(analyst).completeAnalysis(evidenceId);
+    await custody.connect(analyst).archiveEvidence(evidenceId);
+    const item = await custody.connect(auditor).getEvidence(evidenceId);
+    expect(item.state).to.equal(STATES.ARCHIVED);
+    expect(item.currentCustodian).to.equal(analyst.address);
+  });
+
+  it("TC-58 cancellation workflow still works with Auditor present", async function () {
+    await inCustody();
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await expect(custody.connect(auditor).cancelTransfer(1)).to.be.revertedWithCustomError(custody, "Unauthorized");
+    await custody.connect(investigator).cancelTransfer(1);
+    await custody.connect(investigator).requestTransfer(evidenceId, lab.address);
+    await custody.connect(lab).acceptTransfer(2);
+    expect((await custody.getEvidence(evidenceId)).state).to.equal(STATES.RECEIVED);
+    expect((await custody.getEvidence(evidenceId)).currentCustodian).to.equal(lab.address);
   });
 });

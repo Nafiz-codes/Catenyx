@@ -2,6 +2,7 @@ import { useState, useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import IdentitySelector from './IdentitySelector';
 import { getNetworkInfo, type NetworkInfo } from '../api/identity';
+import { useIdentity } from '../context/IdentityContext';
 
 interface Props {
   children: ReactNode;
@@ -10,6 +11,8 @@ interface Props {
 export default function Layout({ children }: Props) {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [networkError, setNetworkError] = useState<string | null>(null);
+  const { activeIdentity } = useIdentity();
+  const isAuditor = activeIdentity?.role === 'AUDITOR';
   const location = useLocation();
 
   useEffect(() => {
@@ -29,7 +32,7 @@ export default function Layout({ children }: Props) {
     return () => clearInterval(interval);
   }, []);
 
-  const navItems = [
+  const operationsNav = [
     {
       to: '/',
       label: 'Command Center',
@@ -77,6 +80,33 @@ export default function Layout({ children }: Props) {
     },
   ];
 
+  const commandCenterItem = operationsNav[0];
+  const passportItem = operationsNav[2];
+  const auditorNav = [
+    commandCenterItem,
+    {
+      to: '/audit',
+      label: 'Auditor Oversight',
+      icon: (
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+        </svg>
+      ),
+    },
+    passportItem,
+  ];
+  const navItems = isAuditor ? auditorNav : [...operationsNav, {
+    to: '/audit',
+    label: 'Auditor Oversight',
+    icon: (
+      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+      </svg>
+    ),
+  }];
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#0A0E17]">
       {/* Sidebar */}
@@ -99,7 +129,7 @@ export default function Layout({ children }: Props) {
         {/* Navigation Links */}
         <nav className="p-4 space-y-1.5 flex-1 overflow-y-auto">
           <div className="px-3 pb-2 text-[10px] uppercase tracking-[0.18em] font-semibold text-slate-500">
-            Forensic Operations
+            {isAuditor ? 'Read-Only Oversight' : 'Forensic Operations'}
           </div>
           {navItems.map((item) => {
             const isActive = location.pathname === item.to || (item.to !== '/' && location.pathname.startsWith(item.to));

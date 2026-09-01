@@ -1,19 +1,19 @@
 import express from "express";
 import cors from "cors";
-import { PORT } from "./config.js";
+import { PORT, CORS_ORIGINS } from "./config.js";
 import { initBlockchain } from "./blockchain.js";
 import evidenceRoutes from "./routes/evidence.js";
 import custodyRoutes from "./routes/custody.js";
 import identityRoutes from "./routes/identity.js";
 import securityRoutes from "./routes/security.js";
+import sessionRoutes from "./routes/session.js";
 
 const app = express();
 
-// Middleware
-app.use(cors());
+app.use(cors({ origin: CORS_ORIGINS }));
 app.use(express.json());
 
-// Routes
+app.use("/api/session", sessionRoutes);
 app.use("/api/evidence", evidenceRoutes);
 app.use("/api/custody", custodyRoutes);
 app.use("/api/identities", identityRoutes);

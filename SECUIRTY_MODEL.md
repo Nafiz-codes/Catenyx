@@ -22,7 +22,11 @@ Catenyx assumes:
 - Not every participant is trusted equally.
 - Wallet credentials represent authorized identities.
 - The blockchain execution environment is trusted to execute smart-contract rules.
-- Off-chain storage requires separate security controls.
+- Off-chain storage requires separate security controls (see §4: the prototype store is local plaintext; production storage is not implemented).
+
+**CURRENT PROTOTYPE network:** A single local Hardhat EVM node (`npx hardhat node`, chain ID 31337, instant mining). The Express backend signs transactions with well-known local development keys **selected by a server-side demo session**, not by an `identity` field on each mutation. This is not a multi-organization validator network.
+
+**PRODUCTION ARCHITECTURE (not implemented):** A permissioned multi-organization EVM network (for example Hyperledger Besu, GoQuorum, or a permissioned chain using a BFT-family protocol such as IBFT 2.0 or QBFT), with each participating institution operating a node. See the whitepaper production sketch; it is not the running prototype.
 
 Catenyx does NOT assume that blockchain alone makes evidence trustworthy.
 
@@ -104,7 +108,7 @@ An actor attempts to alter historical custody records.
 
 Mitigation:
 
-Custody events are recorded on the blockchain ledger.
+Custody events are recorded on the blockchain ledger **of the network in use**. On the current prototype that network is a local Hardhat node (an operator can restart it and drop history). Tamper-evidence against a dishonest **shared** ledger requires the production multi-organization deployment, which is not implemented.
 
 ---
 
@@ -163,12 +167,15 @@ This is an explicit system limitation.
 
 ### Off-chain
 
-- Actual evidence
+- Actual evidence artifact bytes
 - Large files
-- Sensitive metadata
-- Encrypted evidence storage
+- Sensitive content that is not required for protocol operation
 
-This separation reduces unnecessary exposure of sensitive forensic material.
+**CURRENT PROTOTYPE:** The Express backend writes uploaded files as plaintext to `backend/evidence-store/` on the local host (`{evidenceLabel}_{originalFilename}`). There is no encryption at rest, no per-organization store, and no per-custodian access-control layer on those files. Integrity verification hashes a file the caller **uploads**, and compares that SHA-256 digest to the on-chain fingerprint; it does not automatically re-hash the disk copy.
+
+**PRODUCTION ARCHITECTURE (not implemented):** Encrypted, organization-controlled off-chain repositories. The organization **currently holding custody** would control access to the evidence bytes. The on-chain record would continue to store only fingerprints and custody metadata. Evidence is not an NFT or token.
+
+This on-chain / off-chain split still avoids placing forensic file bytes on the ledger. It does **not** currently provide encrypted or independently access-controlled storage.
 
 ---
 
@@ -178,7 +185,15 @@ Catenyx provides two distinct integrity properties.
 
 ### Evidence Integrity
 
-Does the current evidence match the originally registered cryptographic fingerprint?
+Does the **supplied** file match the originally registered SHA-256 fingerprint?
+
+| Layer | Meaning |
+|---|---|
+| Evidence bytes | Off-chain forensic artifact |
+| SHA-256 | Integrity fingerprint (`evidenceHash`) |
+| Blockchain state / events | Provenance and custody record |
+
+`verifyIntegrity` compares a caller-supplied digest to the registered hash. A mismatch is detectable. A hash **cannot** prove that an organization was truthful about which physical or digital file it originally possessed.
 
 ### Custody Integrity
 
@@ -197,9 +212,26 @@ Catenyx does not guarantee:
 - Security of compromised private keys.
 - Security of off-chain storage without appropriate controls.
 - Legal admissibility by itself.
-- Truthfulness of information entered during legitimate registration.
+- Truthfulness of information entered during legitimate registration (including which file was hashed).
+- That a SHA-256 match identifies the original physical exhibit, only that presented bytes match the registered digest.
 
 Catenyx provides a mechanism for making subsequent modification and unauthorized lifecycle operations detectable or rejectable.
+
+### Auditor (prototype vs production)
+
+**CURRENT PROTOTYPE:** Auditor may inspect on-chain metadata, custody/transfer events, and `verifyIntegrity` for a hash of a file they already possess. The role does not retrieve evidence bytes and does not pass any mutator. HTTP reads are unauthenticated; contract checks remain the authorization boundary.
+
+**PRODUCTION (not implemented):** Need-to-know authenticated reads, institutional identity, and encrypted per-org stores. Not claimed as the running prototype.
+
+### API identity (prototype)
+
+**CURRENT PROTOTYPE:** State-changing HTTP routes require `POST /api/session` and sign as the bound identity. A body field named `identity` is ignored. Optional `CATENYX_OPERATOR_TOKEN`. This stops per-request impersonation from the UI; it is not wallet authentication. Reads stay unauthenticated.
+
+**PRODUCTION (not implemented):** Client- or institution-signed transactions; no shared backend key pool.
+
+### LIMS / case management (not implemented)
+
+No LIMS connector ships in the prototype. A production adapter would pass identifiers, SHA-256, type, actor, tx id, timestamps, and state — not evidence bytes, credentials, or keys. See `Catenyx_Whitepaper.md`.
 
 ---
 

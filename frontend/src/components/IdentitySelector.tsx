@@ -1,4 +1,7 @@
 import { useIdentity } from '../context/IdentityContext';
+import { getOperatorToken, setOperatorToken } from '../api/client';
+import { bindSession } from '../api/identity';
+import { useState } from 'react';
 
 const ROLE_COLORS: Record<string, string> = {
   INVESTIGATOR: 'text-blue-400',
@@ -17,7 +20,8 @@ const ROLE_BG: Record<string, string> = {
 };
 
 export default function IdentitySelector() {
-  const { identities, activeIdentity, setActiveIdentity } = useIdentity();
+  const { identities, activeIdentity, setActiveIdentity, sessionError } = useIdentity();
+  const [operatorToken, setOperatorTokenField] = useState(getOperatorToken());
 
   if (!activeIdentity) return null;
 
@@ -55,8 +59,24 @@ export default function IdentitySelector() {
       </div>
 
       <p className="text-[10px] text-slate-600 leading-relaxed">
-        Prototype blockchain identity for local demonstration only.
+        Server session is bound to this identity. Write APIs ignore a client <code>identity</code> field. Keys stay on the backend.
       </p>
+      {sessionError && (
+        <p className="text-[10px] text-red-400 leading-relaxed">{sessionError}</p>
+      )}
+      <input
+        type="password"
+        value={operatorToken}
+        placeholder="Operator token (optional)"
+        onChange={(e) => {
+          setOperatorTokenField(e.target.value);
+          setOperatorToken(e.target.value);
+        }}
+        onBlur={() => {
+          if (activeIdentity) bindSession(activeIdentity.name).catch(() => {});
+        }}
+        className="w-full bg-slate-800/50 border border-white/[0.06] rounded-lg px-3 py-1.5 text-[11px] text-slate-300 focus:outline-none focus:border-blue-500/50"
+      />
     </div>
   );
 }

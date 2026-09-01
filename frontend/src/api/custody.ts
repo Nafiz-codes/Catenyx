@@ -19,32 +19,37 @@ export interface TransferRecord {
   requestedAt: number;
   acceptedAt: number;
   accepted: boolean;
+  cancelled: boolean;
 }
 
-export function assignInitialCustody(identity: string, evidenceId: string): Promise<CustodyResult> {
-  return apiPost('/api/custody/assign', { identity, evidenceId });
+export function assignInitialCustody(evidenceId: string): Promise<CustodyResult> {
+  return apiPost('/api/custody/assign', { evidenceId });
 }
 
-export function requestTransfer(identity: string, evidenceId: string, recipientName: string): Promise<CustodyResult> {
-  return apiPost('/api/custody/transfer/request', { identity, evidenceId, recipientName });
+export function requestTransfer(evidenceId: string, recipientName: string): Promise<CustodyResult> {
+  return apiPost('/api/custody/transfer/request', { evidenceId, recipientName });
 }
 
 export function getTransferDetails(transferId: number): Promise<{ success: boolean; transfer: TransferRecord }> {
   return apiGet(`/api/custody/transfer/${transferId}`);
 }
 
-export function acceptTransfer(identity: string, transferId: number): Promise<CustodyResult> {
-  return apiPost('/api/custody/transfer/accept', { identity, transferId });
+export function acceptTransfer(transferId: number): Promise<CustodyResult> {
+  return apiPost('/api/custody/transfer/accept', { transferId });
 }
 
-export function beginAnalysis(identity: string, evidenceId: string): Promise<CustodyResult> {
-  return apiPost('/api/custody/analysis/begin', { identity, evidenceId });
+export function cancelTransfer(transferId: number): Promise<CustodyResult> {
+  return apiPost('/api/custody/transfer/cancel', { transferId });
 }
 
-export function completeAnalysis(identity: string, evidenceId: string): Promise<CustodyResult> {
-  return apiPost('/api/custody/analysis/complete', { identity, evidenceId });
+export function beginAnalysis(evidenceId: string): Promise<CustodyResult> {
+  return apiPost('/api/custody/analysis/begin', { evidenceId });
 }
 
-export function archiveEvidence(identity: string, evidenceId: string): Promise<CustodyResult> {
-  return apiPost('/api/custody/archive', { identity, evidenceId });
+export function completeAnalysis(evidenceId: string): Promise<CustodyResult> {
+  return apiPost('/api/custody/analysis/complete', { evidenceId });
+}
+
+export function archiveEvidence(evidenceId: string): Promise<CustodyResult> {
+  return apiPost('/api/custody/archive', { evidenceId });
 }

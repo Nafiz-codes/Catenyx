@@ -16,6 +16,7 @@ contract CatenyxEvidenceCustody {
         uint256 registeredAt;
         bool exists;
         uint256 pendingTransferId;
+        EvidenceState stateBeforePendingTransfer;
     }
 
     struct Transfer {
@@ -26,6 +27,7 @@ contract CatenyxEvidenceCustody {
         uint256 requestedAt;
         uint256 acceptedAt;
         bool accepted;
+        bool cancelled;
     }
 
     error Unauthorized();
@@ -38,20 +40,24 @@ contract CatenyxEvidenceCustody {
     error TransferNotFound(uint256 transferId);
     error TransferAlreadyAccepted(uint256 transferId);
     error TransferAlreadyPending(bytes32 evidenceId);
+    error TransferAlreadyCancelled(uint256 transferId);
     error NotDesignatedRecipient(address caller, address recipient);
     error NotDesignatedInitialCustodian(address caller, address designatedCustodian);
+    error InvalidAdministrator(address administrator);
 
-    address public immutable administrator;
+    address public administrator;
     mapping(address => mapping(Role => bool)) private roles;
     mapping(bytes32 => Evidence) private evidenceById;
     mapping(uint256 => Transfer) private transfers;
     uint256 public nextTransferId = 1;
 
+    event AdministratorTransferred(address indexed previousAdministrator, address indexed newAdministrator, uint256 timestamp);
     event ParticipantRoleUpdated(address indexed participant, Role indexed role, bool enabled);
     event EvidenceRegistered(bytes32 indexed evidenceId, string caseId, bytes32 evidenceHash, string evidenceType, address indexed initialCustodian, uint256 timestamp);
     event StateTransition(bytes32 indexed evidenceId, EvidenceState indexed fromState, EvidenceState indexed toState, address actor, uint256 timestamp);
     event TransferRequested(uint256 indexed transferId, bytes32 indexed evidenceId, address indexed sender, address recipient, uint256 timestamp);
     event TransferAccepted(uint256 indexed transferId, bytes32 indexed evidenceId, address indexed recipient, uint256 timestamp);
+    event TransferCancelled(uint256 indexed transferId, bytes32 indexed evidenceId, address indexed actor, uint256 timestamp);
     event AnalysisStarted(bytes32 indexed evidenceId, address indexed analyst, uint256 timestamp);
     event AnalysisCompleted(bytes32 indexed evidenceId, address indexed analyst, uint256 timestamp);
     event EvidenceArchived(bytes32 indexed evidenceId, address indexed custodian, uint256 timestamp);
@@ -60,6 +66,13 @@ contract CatenyxEvidenceCustody {
 
     modifier onlyAdministrator() { if (msg.sender != administrator) revert Unauthorized(); _; }
     modifier evidenceExists(bytes32 evidenceId) { if (!evidenceById[evidenceId].exists) revert EvidenceNotFound(evidenceId); _; }
+
+    function transferAdministrator(address newAdministrator) external onlyAdministrator {
+        if (newAdministrator == address(0)) revert InvalidAdministrator(newAdministrator);
+        address previousAdministrator = administrator;
+        administrator = newAdministrator;
+        emit AdministratorTransferred(previousAdministrator, newAdministrator, block.timestamp);
+    }
 
     function setParticipantRole(address participant, Role role, bool enabled) external onlyAdministrator {
         if (participant == address(0)) revert InvalidRecipient(participant);
@@ -74,7 +87,7 @@ contract CatenyxEvidenceCustody {
         if (evidenceById[evidenceId].exists) revert EvidenceAlreadyExists(evidenceId);
         if (evidenceHash == bytes32(0)) revert InvalidHash();
         if (!isCustodyParticipant(initialCustodian)) revert InvalidCustodian(initialCustodian);
-        evidenceById[evidenceId] = Evidence(evidenceId, caseId, evidenceHash, evidenceType, EvidenceState.REGISTERED, initialCustodian, block.timestamp, true, 0);
+        evidenceById[evidenceId] = Evidence(evidenceId, caseId, evidenceHash, evidenceType, EvidenceState.REGISTERED, initialCustodian, block.timestamp, true, 0, EvidenceState.REGISTERED);
         emit EvidenceRegistered(evidenceId, caseId, evidenceHash, evidenceType, initialCustodian, block.timestamp);
     }
 
@@ -97,8 +110,9 @@ contract CatenyxEvidenceCustody {
         if (!isCustodyParticipant(recipient) || recipient == msg.sender) revert InvalidRecipient(recipient);
         if (item.pendingTransferId != 0) revert TransferAlreadyPending(evidenceId);
         uint256 transferId = nextTransferId++;
-        transfers[transferId] = Transfer(transferId, evidenceId, msg.sender, recipient, block.timestamp, 0, false);
+        transfers[transferId] = Transfer(transferId, evidenceId, msg.sender, recipient, block.timestamp, 0, false, false);
         item.pendingTransferId = transferId;
+        item.stateBeforePendingTransfer = item.state;
         _transition(item, EvidenceState.TRANSFER_REQUESTED);
         emit TransferRequested(transferId, evidenceId, msg.sender, recipient, block.timestamp);
     }
@@ -107,6 +121,7 @@ contract CatenyxEvidenceCustody {
         Transfer storage transfer = transfers[transferId];
         if (transfer.id == 0) revert TransferNotFound(transferId);
         if (transfer.accepted) revert TransferAlreadyAccepted(transferId);
+        if (transfer.cancelled) revert TransferAlreadyCancelled(transferId);
         if (msg.sender != transfer.recipient) revert NotDesignatedRecipient(msg.sender, transfer.recipient);
         Evidence storage item = evidenceById[transfer.evidenceId];
         if (item.state != EvidenceState.TRANSFER_REQUESTED) revert InvalidState(EvidenceState.TRANSFER_REQUESTED, item.state);
@@ -116,6 +131,23 @@ contract CatenyxEvidenceCustody {
         item.pendingTransferId = 0;
         _transition(item, EvidenceState.RECEIVED);
         emit TransferAccepted(transferId, transfer.evidenceId, msg.sender, block.timestamp);
+    }
+
+    /// @notice Retract a pending transfer. Only the current custodian (outgoing party) may cancel.
+    /// Custody does not change. TransferRequested remains on the ledger; TransferCancelled is appended.
+    function cancelTransfer(uint256 transferId) external {
+        Transfer storage transfer = transfers[transferId];
+        if (transfer.id == 0) revert TransferNotFound(transferId);
+        if (transfer.accepted) revert TransferAlreadyAccepted(transferId);
+        if (transfer.cancelled) revert TransferAlreadyCancelled(transferId);
+        Evidence storage item = evidenceById[transfer.evidenceId];
+        if (item.state != EvidenceState.TRANSFER_REQUESTED) revert InvalidState(EvidenceState.TRANSFER_REQUESTED, item.state);
+        if (item.pendingTransferId != transferId) revert InvalidState(EvidenceState.TRANSFER_REQUESTED, item.state);
+        if (msg.sender != item.currentCustodian) revert Unauthorized();
+        transfer.cancelled = true;
+        item.pendingTransferId = 0;
+        _transition(item, item.stateBeforePendingTransfer);
+        emit TransferCancelled(transferId, transfer.evidenceId, msg.sender, block.timestamp);
     }
 
     function beginAnalysis(bytes32 evidenceId) external evidenceExists(evidenceId) {
@@ -146,6 +178,7 @@ contract CatenyxEvidenceCustody {
     function getEvidence(bytes32 evidenceId) external view evidenceExists(evidenceId) returns (Evidence memory) { return evidenceById[evidenceId]; }
     function getTransfer(uint256 transferId) external view returns (Transfer memory) { if (transfers[transferId].id == 0) revert TransferNotFound(transferId); return transfers[transferId]; }
 
+    /// @notice Investigator, Lab, and Analyst only. Auditor is read-only and cannot hold or receive custody.
     function isCustodyParticipant(address participant) public view returns (bool) {
         return participant != address(0) && (roles[participant][Role.INVESTIGATOR] || roles[participant][Role.FORENSIC_LAB] || roles[participant][Role.FORENSIC_ANALYST]);
     }

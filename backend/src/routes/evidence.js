@@ -7,6 +7,7 @@ import { ethers } from "ethers";
 import { EVIDENCE_STORE_PATH } from "../config.js";
 import * as blockchain from "../blockchain.js";
 import { parseContractError } from "../errors.js";
+import { requireSession } from "../session.js";
 
 const router = Router();
 
@@ -19,14 +20,16 @@ const upload = multer({ storage, limits: { fileSize: 50 * 1024 * 1024 } }); // 5
  * POST /api/evidence/register
  * Register evidence: upload file → SHA-256 hash → on-chain registration.
  * Body (multipart): file, caseId, evidenceType, initialCustodian (identity name), evidenceLabel
+ * Signer is the bound demo session, not a client identity field.
  */
-router.post("/register", upload.single("file"), async (req, res) => {
+router.post("/register", requireSession, upload.single("file"), async (req, res) => {
   try {
-    const { caseId, evidenceType, initialCustodian, evidenceLabel, identity } = req.body;
+    const identity = req.sessionIdentity;
+    const { caseId, evidenceType, initialCustodian, evidenceLabel } = req.body;
 
     if (!req.file) return res.status(400).json({ error: "No file provided" });
-    if (!caseId || !evidenceType || !initialCustodian || !identity) {
-      return res.status(400).json({ error: "Missing required fields: caseId, evidenceType, initialCustodian, identity" });
+    if (!caseId || !evidenceType || !initialCustodian) {
+      return res.status(400).json({ error: "Missing required fields: caseId, evidenceType, initialCustodian" });
     }
 
     // Step 1: SHA-256 hash

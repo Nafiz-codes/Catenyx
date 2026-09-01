@@ -8,6 +8,23 @@ export default function RegisterEvidence() {
   const { activeIdentity, identities } = useIdentity();
   const navigate = useNavigate();
 
+  if (activeIdentity?.role === 'AUDITOR') {
+    return (
+      <div className="max-w-2xl mx-auto bg-slate-900/50 border border-amber-500/20 rounded-xl p-8 text-center space-y-3">
+        <h2 className="text-lg font-bold text-white uppercase">Registration is not available to Auditor</h2>
+        <p className="text-sm text-slate-400">
+          Auditor is read-only oversight. The contract rejects `registerEvidence` from this role even if a request is sent.
+        </p>
+        <button
+          onClick={() => navigate('/audit')}
+          className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold uppercase tracking-wider"
+        >
+          Open Auditor Oversight
+        </button>
+      </div>
+    );
+  }
+
   const [file, setFile] = useState<File | null>(null);
   const [caseId, setCaseId] = useState('CASE-2026-001');
   const [evidenceLabel, setEvidenceLabel] = useState('CTNX-0001');
@@ -68,7 +85,6 @@ export default function RegisterEvidence() {
       formData.append('evidenceLabel', evidenceLabel);
       formData.append('evidenceType', evidenceType);
       formData.append('initialCustodian', initialCustodian);
-      formData.append('identity', activeIdentity.name);
 
       const res = await registerEvidence(formData);
       setResult(res);

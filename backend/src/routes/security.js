@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import * as blockchain from "../blockchain.js";
 import { parseContractError } from "../errors.js";
 import { IDENTITIES } from "../config.js";
+import { requireSession } from "../session.js";
 
 const router = Router();
 
@@ -12,7 +13,7 @@ const router = Router();
  * Uses the "Unauthorized Actor" identity to call requestTransfer.
  * Body: { evidenceId }
  */
-router.post("/unauthorized-transfer", async (req, res) => {
+router.post("/unauthorized-transfer", requireSession, async (req, res) => {
   try {
     const { evidenceId } = req.body;
     if (!evidenceId) return res.status(400).json({ error: "Missing evidenceId" });
@@ -42,16 +43,16 @@ router.post("/unauthorized-transfer", async (req, res) => {
 /**
  * POST /api/security/wrong-recipient
  * Attack: Wrong participant attempts to accept a pending transfer.
- * Body: { transferId, wrongIdentity }
+ * Always signed as Unauthorized Actor (client cannot choose Investigator).
+ * Body: { transferId }
  */
-router.post("/wrong-recipient", async (req, res) => {
+router.post("/wrong-recipient", requireSession, async (req, res) => {
   try {
-    const { transferId, wrongIdentity } = req.body;
+    const { transferId } = req.body;
     if (!transferId) return res.status(400).json({ error: "Missing transferId" });
 
-    const attackerIdentity = wrongIdentity || "Unauthorized Actor";
+    const attackerIdentity = "Unauthorized Actor";
 
-    // Attempt acceptance from the wrong identity
     await blockchain.acceptTransfer(attackerIdentity, Number(transferId));
 
     res.json({ success: true, rejected: false, message: "Acceptance unexpectedly succeeded" });
@@ -72,14 +73,15 @@ router.post("/wrong-recipient", async (req, res) => {
 /**
  * POST /api/security/invalid-transition
  * Attack: Attempt an invalid lifecycle transition.
- * Body: { evidenceId, action, identity }
+ * Always signed as Forensic Analyst (client cannot choose the signer).
+ * Body: { evidenceId, action }
  */
-router.post("/invalid-transition", async (req, res) => {
+router.post("/invalid-transition", requireSession, async (req, res) => {
   try {
-    const { evidenceId, action, identity } = req.body;
+    const { evidenceId, action } = req.body;
     if (!evidenceId) return res.status(400).json({ error: "Missing evidenceId" });
 
-    const attackIdentity = identity || "Forensic Analyst";
+    const attackIdentity = "Forensic Analyst";
     const attackAction = action || "completeAnalysis";
 
     // Attempt the invalid action
@@ -120,7 +122,7 @@ router.post("/invalid-transition", async (req, res) => {
  * Attack: Verify evidence with a different hash to simulate tampering.
  * Body: { evidenceId }
  */
-router.post("/tampered-evidence", async (req, res) => {
+router.post("/tampered-evidence", requireSession, async (req, res) => {
   try {
     const { evidenceId } = req.body;
     if (!evidenceId) return res.status(400).json({ error: "Missing evidenceId" });

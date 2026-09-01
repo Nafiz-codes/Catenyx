@@ -2,6 +2,7 @@ import { Router } from "express";
 import * as blockchain from "../blockchain.js";
 import { parseContractError } from "../errors.js";
 import { IDENTITIES, CONTRACT_ADDRESS } from "../config.js";
+import { requireSession } from "../session.js";
 
 const router = Router();
 
@@ -47,11 +48,12 @@ router.get("/transfer/:id", async (req, res) => {
  * Assign initial custody (transitions REGISTERED → IN_CUSTODY).
  * Body: { identity, evidenceId }
  */
-router.post("/assign", async (req, res) => {
+router.post("/assign", requireSession, async (req, res) => {
   try {
-    const { identity, evidenceId } = req.body;
-    if (!identity || !evidenceId) {
-      return res.status(400).json({ error: "Missing identity or evidenceId" });
+    const identity = req.sessionIdentity;
+    const { evidenceId } = req.body;
+    if (!evidenceId) {
+      return res.status(400).json({ error: "Missing evidenceId" });
     }
     const { tx, receipt } = await blockchain.assignInitialCustody(identity, evidenceId);
     const evidence = await logLiveState("assignInitialCustody", identity, evidenceId);
@@ -73,13 +75,14 @@ router.post("/assign", async (req, res) => {
 /**
  * POST /api/custody/transfer/request
  * Request a custody transfer (IN_CUSTODY or RECEIVED → TRANSFER_REQUESTED).
- * Body: { identity, evidenceId, recipientName }
+ * Body: { evidenceId, recipientName }
  */
-router.post("/transfer/request", async (req, res) => {
+router.post("/transfer/request", requireSession, async (req, res) => {
   try {
-    const { identity, evidenceId, recipientName } = req.body;
-    if (!identity || !evidenceId || !recipientName) {
-      return res.status(400).json({ error: "Missing identity, evidenceId, or recipientName" });
+    const identity = req.sessionIdentity;
+    const { evidenceId, recipientName } = req.body;
+    if (!evidenceId || !recipientName) {
+      return res.status(400).json({ error: "Missing evidenceId or recipientName" });
     }
     const recipient = IDENTITIES.find(i => i.name === recipientName);
     if (!recipient) {
@@ -105,13 +108,14 @@ router.post("/transfer/request", async (req, res) => {
 /**
  * POST /api/custody/transfer/accept
  * Accept a pending transfer (transitions TRANSFER_REQUESTED → RECEIVED).
- * Body: { identity, transferId }
+ * Body: { transferId }
  */
-router.post("/transfer/accept", async (req, res) => {
+router.post("/transfer/accept", requireSession, async (req, res) => {
   try {
-    const { identity, transferId } = req.body;
-    if (!identity || transferId === undefined) {
-      return res.status(400).json({ error: "Missing identity or transferId" });
+    const identity = req.sessionIdentity;
+    const { transferId } = req.body;
+    if (transferId === undefined) {
+      return res.status(400).json({ error: "Missing transferId" });
     }
     const { tx, receipt } = await blockchain.acceptTransfer(identity, Number(transferId));
     // Get the transfer to find the evidence ID, then query live on-chain evidence
@@ -135,15 +139,48 @@ router.post("/transfer/accept", async (req, res) => {
 });
 
 /**
+ * POST /api/custody/transfer/cancel
+ * Cancel a pending transfer (TRANSFER_REQUESTED → prior IN_CUSTODY or RECEIVED).
+ * Only the current custodian may cancel. Body: { transferId }
+ */
+router.post("/transfer/cancel", requireSession, async (req, res) => {
+  try {
+    const identity = req.sessionIdentity;
+    const { transferId } = req.body;
+    if (transferId === undefined) {
+      return res.status(400).json({ error: "Missing transferId" });
+    }
+    const { tx, receipt } = await blockchain.cancelTransfer(identity, Number(transferId));
+    const transfer = await blockchain.getTransfer(Number(transferId));
+    const evidence = await logLiveState("cancelTransfer", identity, transfer.evidenceId);
+
+    res.json({
+      success: true,
+      evidence,
+      transfer,
+      transaction: {
+        hash: receipt.hash,
+        blockNumber: receipt.blockNumber,
+        gasUsed: receipt.gasUsed.toString(),
+      },
+    });
+  } catch (error) {
+    const parsed = parseContractError(error);
+    res.status(400).json({ success: false, error: parsed.message, errorName: parsed.errorName, rule: parsed.rule });
+  }
+});
+
+/**
  * POST /api/custody/analysis/begin
  * Begin analysis (transitions RECEIVED → UNDER_ANALYSIS).
- * Body: { identity, evidenceId }
+ * Body: { evidenceId }
  */
-router.post("/analysis/begin", async (req, res) => {
+router.post("/analysis/begin", requireSession, async (req, res) => {
   try {
-    const { identity, evidenceId } = req.body;
-    if (!identity || !evidenceId) {
-      return res.status(400).json({ error: "Missing identity or evidenceId" });
+    const identity = req.sessionIdentity;
+    const { evidenceId } = req.body;
+    if (!evidenceId) {
+      return res.status(400).json({ error: "Missing evidenceId" });
     }
     const { tx, receipt } = await blockchain.beginAnalysis(identity, evidenceId);
     const evidence = await logLiveState("beginAnalysis", identity, evidenceId);
@@ -165,13 +202,14 @@ router.post("/analysis/begin", async (req, res) => {
 /**
  * POST /api/custody/analysis/complete
  * Complete analysis (transitions UNDER_ANALYSIS → ANALYSIS_COMPLETE).
- * Body: { identity, evidenceId }
+ * Body: { evidenceId }
  */
-router.post("/analysis/complete", async (req, res) => {
+router.post("/analysis/complete", requireSession, async (req, res) => {
   try {
-    const { identity, evidenceId } = req.body;
-    if (!identity || !evidenceId) {
-      return res.status(400).json({ error: "Missing identity or evidenceId" });
+    const identity = req.sessionIdentity;
+    const { evidenceId } = req.body;
+    if (!evidenceId) {
+      return res.status(400).json({ error: "Missing evidenceId" });
     }
     const { tx, receipt } = await blockchain.completeAnalysis(identity, evidenceId);
     const evidence = await logLiveState("completeAnalysis", identity, evidenceId);
@@ -193,13 +231,14 @@ router.post("/analysis/complete", async (req, res) => {
 /**
  * POST /api/custody/archive
  * Archive evidence (transitions ANALYSIS_COMPLETE → ARCHIVED).
- * Body: { identity, evidenceId }
+ * Body: { evidenceId }
  */
-router.post("/archive", async (req, res) => {
+router.post("/archive", requireSession, async (req, res) => {
   try {
-    const { identity, evidenceId } = req.body;
-    if (!identity || !evidenceId) {
-      return res.status(400).json({ error: "Missing identity or evidenceId" });
+    const identity = req.sessionIdentity;
+    const { evidenceId } = req.body;
+    if (!evidenceId) {
+      return res.status(400).json({ error: "Missing evidenceId" });
     }
     const { tx, receipt } = await blockchain.archiveEvidence(identity, evidenceId);
     const evidence = await logLiveState("archiveEvidence", identity, evidenceId);

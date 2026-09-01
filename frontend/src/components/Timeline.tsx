@@ -11,6 +11,7 @@ const EVENT_CONFIG: Record<string, { icon: string; color: string; label: string 
   StateTransition: { icon: '🔄', color: 'border-blue-500/30', label: 'State Transition' },
   TransferRequested: { icon: '➡️', color: 'border-amber-500/30', label: 'Transfer Requested' },
   TransferAccepted: { icon: '✅', color: 'border-emerald-500/30', label: 'Transfer Accepted' },
+  TransferCancelled: { icon: '↩', color: 'border-orange-500/30', label: 'Transfer Cancelled' },
   AnalysisStarted: { icon: '🔬', color: 'border-violet-500/30', label: 'Analysis Started' },
   AnalysisCompleted: { icon: '✔️', color: 'border-teal-500/30', label: 'Analysis Completed' },
   EvidenceArchived: { icon: '🗄️', color: 'border-slate-600/30', label: 'Evidence Archived' },
@@ -99,6 +100,15 @@ export default function Timeline({ events, identities }: Props) {
 
                 {event.type === 'TransferAccepted' && event.recipient && (
                   <div>Accepted by: <span className="text-emerald-400">{resolveAddress(event.recipient, identities)}</span></div>
+                )}
+
+                {event.type === 'TransferCancelled' && (
+                  <div>
+                    Cancelled by: <span className="text-orange-400">{resolveAddress(event.actor || '', identities)}</span>
+                    {event.transferId != null && (
+                      <span className="text-slate-500"> (transfer #{event.transferId})</span>
+                    )}
+                  </div>
                 )}
 
                 {event.type === 'AnalysisStarted' && event.analyst && (

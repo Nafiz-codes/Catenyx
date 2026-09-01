@@ -169,7 +169,7 @@ export default function SecurityLab() {
 
             <div className="space-y-4 pt-2">
               <button
-                onClick={() => runAttack('wrongRecipient', () => wrongRecipient(1, 'Forensic Analyst'))}
+                onClick={() => runAttack('wrongRecipient', () => wrongRecipient(1))}
                 disabled={attacking['wrongRecipient']}
                 className="w-full py-2.5 rounded-lg bg-red-950/50 hover:bg-red-900/50 border border-red-500/30 text-red-300 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer"
               >

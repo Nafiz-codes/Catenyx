@@ -16,6 +16,11 @@ export const RPC_URL = process.env.RPC_URL || "http://127.0.0.1:8545";
 export const CONTRACT_ADDRESS = process.env.CONTRACT_ADDRESS || "";
 export const PORT = process.env.PORT || 3001;
 
+export const CORS_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 // Demo identity accounts (Hardhat deterministic keys — local dev only)
 export const IDENTITIES = [
   {

@@ -8,6 +8,8 @@ The blockchain smart contract is responsible for enforcing this state machine.
 
 The frontend MUST NOT be treated as a security boundary.
 
+The state machine applies to the **on-chain custody record**. Evidence **bytes** are not stored in the contract and are not tokenized. SHA-256 is a fingerprint of a presented file; blockchain events are provenance. See `SECUIRTY_MODEL.md` and `Catenyx_Whitepaper.md`.
+
 ---
 
 ## 2. States
@@ -51,12 +53,17 @@ The evidence lifecycle has been completed and the item has entered archival stat
 | Current State | Action | Required Actor | Next State |
 |---|---|---|---|
 | NONE | registerEvidence | Authorized investigator | REGISTERED |
-| REGISTERED | assignInitialCustody | Authorized registrar | IN_CUSTODY |
+| REGISTERED | assignInitialCustody | Designated initial custodian (must be a custody participant) | IN_CUSTODY |
 | IN_CUSTODY | requestTransfer | Current custodian | TRANSFER_REQUESTED |
+| RECEIVED | requestTransfer | Current custodian | TRANSFER_REQUESTED |
 | TRANSFER_REQUESTED | acceptTransfer | Designated recipient | RECEIVED |
-| RECEIVED | beginAnalysis | Authorized analyst/current custodian | UNDER_ANALYSIS |
-| UNDER_ANALYSIS | completeAnalysis | Authorized analyst | ANALYSIS_COMPLETE |
-| ANALYSIS_COMPLETE | archiveEvidence | Authorized custodian | ARCHIVED |
+| RECEIVED | beginAnalysis | Current custodian who also holds FORENSIC_ANALYST | UNDER_ANALYSIS |
+| UNDER_ANALYSIS | completeAnalysis | Current custodian who also holds FORENSIC_ANALYST | ANALYSIS_COMPLETE |
+| ANALYSIS_COMPLETE | archiveEvidence | Current custodian who is a custody participant | ARCHIVED |
+
+`requestTransfer` is permitted from **IN_CUSTODY** (first hop, e.g. Investigator → Forensic Laboratory) and from **RECEIVED** (onward hop, e.g. Laboratory → Forensic Analyst). This matches `CatenyxEvidenceCustody.requestTransfer`.
+
+A Forensic Laboratory that holds **RECEIVED** cannot call `beginAnalysis` (analyst role required). It must request an onward transfer to an analyst. An analyst who is current custodian in **RECEIVED** may either begin analysis or request a further transfer.
 
 ---
 
@@ -88,7 +95,7 @@ Only the current custodian can initiate a transfer.
 
 ### Rule 2 — Authorized Recipient
 
-The recipient must have an authorized role.
+The recipient must be a **custody participant**: Investigator, Forensic Laboratory, or Forensic Analyst. The Auditor role does not qualify. The recipient must not be the current caller.
 
 ### Rule 3 — Designated Recipient
 
@@ -101,6 +108,10 @@ Only an authorized forensic analyst can begin or complete analysis.
 ### Rule 5 — Current Custody
 
 An analyst must hold valid custody before beginning analysis.
+
+### Rule 6 — Auditor is read-only
+
+`Role.AUDITOR` does not authorize any state-changing function. Auditor is excluded from `isCustodyParticipant`. Oversight uses existing view functions and event logs. Frontend hiding is not a security boundary.
 
 ---
 
@@ -117,10 +128,10 @@ requestTransfer(evidenceId, recipient)
 Requirements:
 
 - Evidence exists.
-- State == IN_CUSTODY.
+- State == IN_CUSTODY **or** State == RECEIVED.
 - msg.sender == currentCustodian.
-- Recipient is authorized.
-- No transfer is currently pending.
+- Recipient is an authorized custody participant (Investigator, Forensic Laboratory, or Forensic Analyst) and is not the caller.
+- No transfer is currently pending (`pendingTransferId == 0`).
 
 Result:
 
@@ -200,7 +211,7 @@ ARCHIVED evidence cannot transition back into an active state.
 
 ### INV-07
 
-Analysis cannot begin before RECEIVED.
+Analysis cannot begin unless state is RECEIVED, the caller holds FORENSIC_ANALYST, and the caller is the current custodian.
 
 ### INV-08
 
@@ -213,6 +224,8 @@ The evidence hash associated with an evidence ID cannot be silently replaced.
 ---
 
 ## 9. Required Test Cases
+
+The Hardhat suite in `test/CatenyxEvidenceCustody.js` currently contains **58 passing tests** (TC-01 through TC-58). Cases below are the protocol requirements; the Solidity file is finer-grained, including onward transfer, cancel, administrator rotation, and Auditor read-only checks.
 
 ### TC-01 — Valid registration
 

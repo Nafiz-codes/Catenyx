@@ -14,6 +14,7 @@ export default function EvidencePassport() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { activeIdentity } = useIdentity();
+  const isAuditor = activeIdentity?.role === 'AUDITOR';
 
   const [evidenceList, setEvidenceList] = useState<Evidence[]>([]);
   const [selectedId, setSelectedId] = useState<string>(id || '');
@@ -88,13 +89,13 @@ export default function EvidencePassport() {
     try {
       let res: CustodyResult;
       if (action === 'assign') {
-        res = await assignInitialCustody(activeIdentity.name, evidence.id);
+        res = await assignInitialCustody(evidence.id);
       } else if (action === 'beginAnalysis') {
-        res = await beginAnalysis(activeIdentity.name, evidence.id);
+        res = await beginAnalysis(evidence.id);
       } else if (action === 'completeAnalysis') {
-        res = await completeAnalysis(activeIdentity.name, evidence.id);
+        res = await completeAnalysis(evidence.id);
       } else if (action === 'archive') {
-        res = await archiveEvidence(activeIdentity.name, evidence.id);
+        res = await archiveEvidence(evidence.id);
       } else {
         throw new Error('Unknown action');
       }
@@ -129,12 +130,14 @@ export default function EvidencePassport() {
       <div className="text-center py-16 bg-slate-900/50 border border-white/[0.06] rounded-xl p-8">
         <h3 className="text-lg font-bold text-white mb-2">No Evidence Registered Yet</h3>
         <p className="text-sm text-slate-400 mb-6">Register an evidence item first to inspect its Evidence Passport.</p>
+        {!isAuditor && (
         <button
           onClick={() => navigate('/register')}
           className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold uppercase tracking-wider"
         >
           Register Evidence Now
         </button>
+        )}
       </div>
     );
   }
@@ -309,7 +312,8 @@ export default function EvidencePassport() {
                   </div>
                 </div>
 
-                {/* State Transition Actions */}
+                {/* State Transition Actions — hidden for Auditor; contract still rejects Auditor mutations */}
+                {!isAuditor && (
                 <div className="pt-2 border-t border-white/[0.06] space-y-3">
                   <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block">
                     Protocol Lifecycle Actions
@@ -393,6 +397,12 @@ export default function EvidencePassport() {
                     </div>
                   )}
                 </div>
+                )}
+                {isAuditor && (
+                  <div className="pt-2 border-t border-white/[0.06] p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200">
+                    Auditor is read-only. Lifecycle actions are not shown. The contract would reject Auditor mutations even if this UI were bypassed.
+                  </div>
+                )}
               </div>
             </div>
 

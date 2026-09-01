@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getAllEvidence, type Evidence } from '../api/evidence';
-import { requestTransfer, acceptTransfer, beginAnalysis, getTransferDetails, type CustodyResult, type TransferRecord } from '../api/custody';
+import { requestTransfer, acceptTransfer, cancelTransfer, beginAnalysis, getTransferDetails, type CustodyResult, type TransferRecord } from '../api/custody';
 import { getIdentities, type Identity } from '../api/identity';
 import { useIdentity } from '../context/IdentityContext';
 import StatusBadge from '../components/StatusBadge';
@@ -11,6 +11,7 @@ import ProtocolViolation from '../components/ProtocolViolation';
 export default function TransferCenter() {
   const { activeIdentity } = useIdentity();
   const navigate = useNavigate();
+  const isAuditor = activeIdentity?.role === 'AUDITOR';
 
   const [evidenceList, setEvidenceList] = useState<Evidence[]>([]);
   const [identities, setIdentities] = useState<Identity[]>([]);
@@ -21,6 +22,7 @@ export default function TransferCenter() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [result, setResult] = useState<CustodyResult | null>(null);
+  const [resultKind, setResultKind] = useState<'request' | 'accept' | 'cancel' | 'analysis' | null>(null);
   const [errorInfo, setErrorInfo] = useState<any>(null);
 
   const loadData = async () => {
@@ -117,6 +119,17 @@ export default function TransferCenter() {
     !actionLoading
   );
 
+  const isCancelEnabled = Boolean(
+    selectedEvidence &&
+    selectedEvidence.state === 'TRANSFER_REQUESTED' &&
+    selectedEvidence.pendingTransferId > 0 &&
+    isCurrentCustodianActive &&
+    pendingTransfer &&
+    !pendingTransfer.cancelled &&
+    !pendingTransfer.accepted &&
+    !actionLoading
+  );
+
   // 3. beginAnalysis() requires state == RECEIVED AND msg.sender == currentCustodian AND hasRole(FORENSIC_ANALYST)
   const canBeginAnalysisInReceived = Boolean(
     selectedEvidence &&
@@ -131,11 +144,13 @@ export default function TransferCenter() {
     if (!selectedEvidence || !activeIdentity) return;
     setActionLoading(true);
     setResult(null);
+    setResultKind(null);
     setErrorInfo(null);
 
     try {
-      const res = await requestTransfer(activeIdentity.name, selectedEvidence.id, recipientName);
+      const res = await requestTransfer(selectedEvidence.id, recipientName);
       setResult(res);
+      setResultKind('request');
       await loadData();
     } catch (err: any) {
       setErrorInfo(err);
@@ -149,11 +164,36 @@ export default function TransferCenter() {
     if (!selectedEvidence || !activeIdentity || selectedEvidence.pendingTransferId === 0) return;
     setActionLoading(true);
     setResult(null);
+    setResultKind(null);
     setErrorInfo(null);
 
     try {
-      const res = await acceptTransfer(activeIdentity.name, selectedEvidence.pendingTransferId);
+      const res = await acceptTransfer(selectedEvidence.pendingTransferId);
       setResult(res);
+      setResultKind('accept');
+      await loadData();
+    } catch (err: any) {
+      setErrorInfo(err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCancelTransfer = async () => {
+    if (!selectedEvidence || !activeIdentity || selectedEvidence.pendingTransferId === 0) return;
+    const confirmed = window.confirm(
+      'Cancel this pending transfer? Custody stays with you. The original request remains on the ledger and cannot later be accepted.'
+    );
+    if (!confirmed) return;
+    setActionLoading(true);
+    setResult(null);
+    setResultKind(null);
+    setErrorInfo(null);
+
+    try {
+      const res = await cancelTransfer(selectedEvidence.pendingTransferId);
+      setResult(res);
+      setResultKind('cancel');
       await loadData();
     } catch (err: any) {
       setErrorInfo(err);
@@ -167,11 +207,13 @@ export default function TransferCenter() {
     if (!selectedEvidence || !activeIdentity) return;
     setActionLoading(true);
     setResult(null);
+    setResultKind(null);
     setErrorInfo(null);
 
     try {
-      const res = await beginAnalysis(activeIdentity.name, selectedEvidence.id);
+      const res = await beginAnalysis(selectedEvidence.id);
       setResult(res);
+      setResultKind('analysis');
       await loadData();
     } catch (err: any) {
       setErrorInfo(err);
@@ -200,6 +242,7 @@ export default function TransferCenter() {
               onChange={(e) => {
                 setSelectedEvidenceId(e.target.value);
                 setResult(null);
+                setResultKind(null);
                 setErrorInfo(null);
               }}
               className="bg-slate-800 border border-white/[0.1] rounded-lg px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-blue-500 cursor-pointer"
@@ -214,6 +257,13 @@ export default function TransferCenter() {
         )}
       </div>
 
+      {isAuditor && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs">
+          Auditor — Read-Only Oversight. Transfer request, accept, and cancel controls are hidden.
+          The contract rejects Auditor transfer mutations even if invoked directly.
+        </div>
+      )}
+
       {loading ? (
         <div className="py-20 text-center text-slate-500 text-sm">Loading custody state...</div>
       ) : !selectedEvidence ? (
@@ -224,10 +274,21 @@ export default function TransferCenter() {
           {result && (
             <TransactionResult
               success={true}
-              title={`Operation Confirmed: ${result.evidence.state}`}
-              message={`Current Custodian is now: ${resolveAddress(result.evidence.currentCustodian)}`}
+              title={
+                resultKind === 'cancel'
+                  ? 'Pending transfer cancelled'
+                  : `Operation Confirmed: ${result.evidence.state}`
+              }
+              message={
+                resultKind === 'cancel'
+                  ? `Custody remains with ${resolveAddress(result.evidence.currentCustodian)}. State restored to ${result.evidence.state}. The cancelled request cannot be accepted.`
+                  : `Current Custodian is now: ${resolveAddress(result.evidence.currentCustodian)}`
+              }
               transaction={result.transaction}
-              onDismiss={() => setResult(null)}
+              onDismiss={() => {
+                setResult(null);
+                setResultKind(null);
+              }}
             />
           )}
 
@@ -319,7 +380,8 @@ export default function TransferCenter() {
 
             {/* Protocol State Guidance Banners */}
             {selectedEvidence.state === 'TRANSFER_REQUESTED' && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs flex items-center gap-3">
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
                 <svg className="w-6 h-6 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
                 </svg>
@@ -331,6 +393,20 @@ export default function TransferCenter() {
                     Custody remains with <strong>{resolveAddress(selectedEvidence.currentCustodian)}</strong> until designated recipient <strong>{pendingTransfer ? resolveAddress(pendingTransfer.recipient) : 'designated participant'}</strong> accepts on-chain.
                   </div>
                 </div>
+                </div>
+                {isCancelEnabled ? (
+                  <button
+                    onClick={handleCancelTransfer}
+                    disabled={actionLoading}
+                    className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold uppercase tracking-wider shadow-lg shadow-orange-600/20 shrink-0 cursor-pointer"
+                  >
+                    {actionLoading ? 'Broadcasting...' : 'Cancel pending transfer'}
+                  </button>
+                ) : isCurrentCustodianActive ? null : (
+                  <span className="text-[11px] text-slate-500 italic shrink-0">
+                    Only the current custodian may cancel
+                  </span>
+                )}
               </div>
             )}
 
@@ -379,7 +455,7 @@ export default function TransferCenter() {
             )}
           </div>
 
-          {/* Interactive Transfer Action Cards */}
+          {!isAuditor && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Card 1: Request Transfer */}
             <div className={`bg-slate-900/50 border rounded-xl p-6 backdrop-blur-sm space-y-4 ${
@@ -490,6 +566,7 @@ export default function TransferCenter() {
               </button>
             </div>
           </div>
+          )}
         </>
       )}
     </div>

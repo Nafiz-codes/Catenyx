@@ -76,6 +76,14 @@ export async function acceptTransfer(identityName, transferId) {
   return { tx, receipt };
 }
 
+export async function cancelTransfer(identityName, transferId) {
+  const contract = getContract(identityName);
+  const nonce = await getFreshNonce(identityName);
+  const tx = await contract.cancelTransfer(transferId, { nonce });
+  const receipt = await tx.wait();
+  return { tx, receipt };
+}
+
 export async function beginAnalysis(identityName, evidenceId) {
   const contract = getContract(identityName);
   const nonce = await getFreshNonce(identityName);
@@ -144,16 +152,18 @@ export async function getEvidenceTimeline(evidenceId) {
   const stateFilter = contract.filters.StateTransition(evidenceId);
   const transferReqFilter = contract.filters.TransferRequested(null, evidenceId);
   const transferAccFilter = contract.filters.TransferAccepted(null, evidenceId);
+  const transferCanFilter = contract.filters.TransferCancelled(null, evidenceId);
   const analysisStartFilter = contract.filters.AnalysisStarted(evidenceId);
   const analysisCompleteFilter = contract.filters.AnalysisCompleted(evidenceId);
   const archivedFilter = contract.filters.EvidenceArchived(evidenceId);
 
-  const [registered, stateTransitions, transferRequests, transferAccepts, analysisStarts, analysisCompletes, archived] =
+  const [registered, stateTransitions, transferRequests, transferAccepts, transferCancels, analysisStarts, analysisCompletes, archived] =
     await Promise.all([
       contract.queryFilter(registeredFilter),
       contract.queryFilter(stateFilter),
       contract.queryFilter(transferReqFilter),
       contract.queryFilter(transferAccFilter),
+      contract.queryFilter(transferCanFilter),
       contract.queryFilter(analysisStartFilter),
       contract.queryFilter(analysisCompleteFilter),
       contract.queryFilter(archivedFilter),
@@ -205,6 +215,18 @@ export async function getEvidenceTimeline(evidenceId) {
       transferId: Number(e.args[0]),
       evidenceId: e.args[1],
       recipient: e.args[2],
+      timestamp: Number(e.args[3]),
+      blockNumber: e.blockNumber,
+      txHash: e.transactionHash,
+    });
+  }
+
+  for (const e of transferCancels) {
+    events.push({
+      type: "TransferCancelled",
+      transferId: Number(e.args[0]),
+      evidenceId: e.args[1],
+      actor: e.args[2],
       timestamp: Number(e.args[3]),
       blockNumber: e.blockNumber,
       txHash: e.transactionHash,
@@ -272,6 +294,7 @@ function formatTransfer(transfer) {
     requestedAt: Number(transfer.requestedAt),
     acceptedAt: Number(transfer.acceptedAt),
     accepted: transfer.accepted,
+    cancelled: transfer.cancelled,
   };
 }
 

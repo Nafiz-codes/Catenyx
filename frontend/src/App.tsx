@@ -6,6 +6,7 @@ import RegisterEvidence from './pages/RegisterEvidence';
 import EvidencePassport from './pages/EvidencePassport';
 import TransferCenter from './pages/TransferCenter';
 import SecurityLab from './pages/SecurityLab';
+import AuditorOversight from './pages/AuditorOversight';
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
             <Route path="/evidence/:id" element={<EvidencePassport />} />
             <Route path="/transfer" element={<TransferCenter />} />
             <Route path="/security" element={<SecurityLab />} />
+            <Route path="/audit" element={<AuditorOversight />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Layout>

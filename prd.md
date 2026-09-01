@@ -2,13 +2,17 @@
 
 ## 1. Project Overview
 
-Catenyx is a permissioned blockchain-based digital forensic custody protocol.
+Catenyx is a digital forensic custody protocol whose **production design** is a permissioned, multi-organization blockchain. The **current prototype** runs on a single local Hardhat EVM node and is not itself a production consortium or validator network.
 
 Its purpose is to provide a cryptographically verifiable and protocol-enforced lifecycle for digital forensic evidence as that evidence moves between authorized investigators, forensic laboratories, analysts, and other authorized entities.
 
-Catenyx does NOT store the actual forensic evidence on-chain.
+Catenyx does NOT store the actual forensic evidence on-chain and does NOT represent evidence as an NFT, ERC-20/721 token, or other on-chain asset.
 
-Instead, it stores cryptographic fingerprints, custody state, custody transitions, participant identities, attestations, and timestamps on a blockchain while the actual evidence remains in secure off-chain storage.
+Instead, it stores cryptographic fingerprints, custody state, custody transitions, participant identities (as EVM addresses), attestations (authenticated transactions), and timestamps on a blockchain while the actual evidence remains off-chain.
+
+**CURRENT PROTOTYPE storage:** demo files are written as plaintext under `backend/evidence-store/` on the backend host. Not encrypted. Not per-organization.
+
+**PRODUCTION DESIGN (not implemented):** the organization that currently holds custody controls the evidence bytes in its own encrypted off-chain repository. Catenyx records verification metadata and custody events, not the evidence itself.
 
 The core technical contribution is a smart-contract-enforced custody state machine.
 
@@ -75,6 +79,7 @@ Provide a clear user interface showing evidence status, custody history, verific
 The prototype will NOT:
 
 - Store forensic evidence directly on-chain.
+- Represent evidence as an NFT or other token.
 - Create a cryptocurrency or token.
 - Implement a public blockchain.
 - Claim to guarantee legal admissibility.
@@ -112,10 +117,9 @@ Responsibilities:
 
 ### Auditor
 
-Responsibilities:
-- View evidence history.
-- Verify evidence integrity.
-- Inspect custody provenance.
+**CURRENT PROTOTYPE:** The contract defines `Role.AUDITOR` and the administrator may assign it via `setParticipantRole`. Auditors are **not** custody participants (`isCustodyParticipant` excludes them), so they cannot register, hold, transfer, accept, analyze, archive, assign roles, or rotate the administrator. Existing public view functions (`getEvidence`, `getTransfer`, `verifyIntegrity`, event logs) expose the custody record. The UI provides an **Auditor — Read-Only Oversight** workflow to inspect on-chain facts and compare a file the Auditor was separately given against the registered SHA-256. The Auditor role never grants evidence bytes. REST list/get/verify endpoints remain unauthenticated in the prototype; hiding buttons is not authorization — the contract still rejects Auditor mutations.
+
+**PRODUCTION DESIGN (not implemented):** An oversight body that reviews custody history and integrity without custody-transfer privileges, with need-to-know read access, institutional identity, and authenticated restricted reads (not the current open REST API).
 
 ### Unauthorized Actor
 
@@ -165,7 +169,7 @@ Only predefined transitions are permitted.
 
 ### F3 — Custody Transfer
 
-The current custodian may request transfer to an authorized recipient.
+The current custodian may request transfer to an authorized recipient when evidence is in IN_CUSTODY or RECEIVED (onward transfer, e.g. Laboratory → Analyst).
 
 The transfer enters:
 
@@ -207,14 +211,24 @@ The smart contract must reject:
 
 ### F6 — Integrity Verification
 
-The system calculates a SHA-256 hash of the supplied evidence.
+Three layers must stay distinct:
+
+| Layer | What it is | Where it lives |
+|---|---|---|
+| Evidence bytes | The forensic artifact | Off-chain only |
+| SHA-256 | Integrity fingerprint of a presented file | `bytes32 evidenceHash` on-chain |
+| Blockchain state and events | Provenance and custody record | Contract storage and logs |
+
+The system calculates a SHA-256 hash of the **supplied** evidence at registration and at verify time.
 
 During later verification:
 
-1. Calculate current hash.
+1. Calculate current hash of the file the caller provides.
 2. Retrieve registered hash.
 3. Compare hashes.
 4. Report MATCH or MISMATCH.
+
+A mismatch means the supplied file does not match the registered fingerprint. A matching hash **cannot** prove that an organization was truthful about which physical or digital file it originally possessed, only that the bytes presented now equal the registered digest.
 
 ---
 
@@ -374,26 +388,41 @@ The complete core workflow should be demonstrable in under three minutes.
 
 ## 9. Prototype Technology
 
-Frontend:
-React + TypeScript + Tailwind CSS
+**CURRENT PROTOTYPE**
 
-Backend:
-Node.js + Express
+- Frontend: React + TypeScript + Tailwind CSS (Vite)
+- Backend: Node.js + Express; the backend signs transactions with local demo keys
+- Blockchain: single-process Hardhat Network (`npx hardhat node`), not a multi-validator or Besu/QBFT deployment
+- Smart contract: Solidity `CatenyxEvidenceCustody`
+- Hashing: SHA-256 of the uploaded artifact at registration and at verify time
+- Storage: local plaintext files under `backend/evidence-store/`
+- Wallet/Identity: five Hardhat deterministic accounts with roles assigned at deploy time. The UI binds a backend session to the selected demo identity; mutating APIs do not accept a client-chosen signer name.
 
-Blockchain:
-Solidity + EVM-compatible development network
+**PRODUCTION ARCHITECTURE (not implemented)**
 
-Development:
-Hardhat
+- Permissioned multi-organization EVM (e.g. Besu/GoQuorum/permissioned chain with BFT-family consensus)
+- Institutional identity and key management
+- Encrypted per-organization off-chain evidence repositories, controlled by the organization currently holding custody
+- Client- or institution-signed transactions rather than a shared backend key pool
+- LIMS / case-management adapter (not implemented; identifiers and hashes only — see whitepaper)
 
-Hashing:
-SHA-256
+---
 
-Storage:
-Local/off-chain prototype storage
+## 9a. Production LIMS integration (not implemented)
 
-Wallet/Identity:
-EVM-compatible addresses with role authorization
+No LIMS, EMS, or case-management connector exists in this repository.
+
+**PRODUCTION DESIGN SKETCH:**
+
+Existing LIMS / Case Management System  
+→ authenticated integration / API adapter  
+→ Catenyx registration or custody transaction  
+→ blockchain event  
+→ LIMS stores returned evidence ID and transaction identifiers
+
+**May cross the boundary:** case or evidence identifier, SHA-256, evidence type, custody actor/address, transaction ID, timestamps, protocol state.
+
+**Must remain off-chain:** evidence bytes, sensitive forensic content, credentials, private keys.
 
 ---
 

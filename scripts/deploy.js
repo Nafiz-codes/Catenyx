@@ -57,6 +57,9 @@ LAB_ADDRESS=${lab.address}
 ANALYST_ADDRESS=${analyst.address}
 AUDITOR_ADDRESS=${auditor.address}
 UNAUTHORIZED_ADDRESS=${unauthorized.address}
+
+# Optional. If set, POST /api/session requires the same value (header X-Catenyx-Operator or body operatorToken).
+# CATENYX_OPERATOR_TOKEN=
 `;
 
   fs.writeFileSync(".env.deployed", envContent);

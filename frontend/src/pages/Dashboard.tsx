@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getAllEvidence, type Evidence } from '../api/evidence';
 import { getNetworkInfo, getIdentities, type NetworkInfo, type Identity } from '../api/identity';
+import { useIdentity } from '../context/IdentityContext';
 import StatusBadge from '../components/StatusBadge';
 import HashDisplay from '../components/HashDisplay';
 
@@ -11,6 +12,8 @@ export default function Dashboard() {
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
+  const { activeIdentity } = useIdentity();
+  const isAuditor = activeIdentity?.role === 'AUDITOR';
 
   useEffect(() => {
     const fetchData = async () => {
@@ -52,9 +55,19 @@ export default function Dashboard() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white uppercase">Forensic Command Center</h2>
           <p className="text-sm text-slate-400 mt-1">
-            Real-time protocol lifecycle monitor and evidence custody ledger
+            {isAuditor
+              ? 'Read-only ledger monitor. Auditor cannot register or transfer evidence.'
+              : 'Real-time protocol lifecycle monitor and evidence custody ledger'}
           </p>
         </div>
+        {isAuditor ? (
+          <button
+            onClick={() => navigate('/audit')}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold uppercase tracking-wider transition-all duration-200 shadow-lg shadow-amber-600/20 border border-amber-400/30 shrink-0 cursor-pointer"
+          >
+            Open Auditor Oversight
+          </button>
+        ) : (
         <button
           onClick={() => navigate('/register')}
           className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold uppercase tracking-wider transition-all duration-200 shadow-lg shadow-blue-600/20 hover:shadow-blue-600/30 border border-blue-400/30 shrink-0 cursor-pointer"
@@ -64,6 +77,7 @@ export default function Dashboard() {
           </svg>
           Register Evidence
         </button>
+        )}
       </div>
 
       {/* Metric Cards Grid */}

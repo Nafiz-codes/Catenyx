@@ -18,12 +18,12 @@ export function unauthorizedTransfer(evidenceId: string): Promise<SecurityResult
   return apiPost('/api/security/unauthorized-transfer', { evidenceId });
 }
 
-export function wrongRecipient(transferId: number, wrongIdentity?: string): Promise<SecurityResult> {
-  return apiPost('/api/security/wrong-recipient', { transferId, wrongIdentity });
+export function wrongRecipient(transferId: number): Promise<SecurityResult> {
+  return apiPost('/api/security/wrong-recipient', { transferId });
 }
 
-export function invalidTransition(evidenceId: string, action?: string, identity?: string): Promise<SecurityResult> {
-  return apiPost('/api/security/invalid-transition', { evidenceId, action, identity });
+export function invalidTransition(evidenceId: string, action?: string): Promise<SecurityResult> {
+  return apiPost('/api/security/invalid-transition', { evidenceId, action });
 }
 
 export function tamperedEvidence(evidenceId: string): Promise<SecurityResult> {

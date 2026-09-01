@@ -63,6 +63,7 @@ export function parseContractError(error) {
       "InvalidCustodian",
       "TransferAlreadyPending",
       "TransferAlreadyAccepted",
+      "TransferAlreadyCancelled",
       "TransferNotFound",
       "EvidenceAlreadyExists",
       "EvidenceNotFound",
@@ -194,7 +195,15 @@ function buildStructuredError(errorName, args, errorStr) {
       return {
         errorName: "TransferAlreadyAccepted",
         message: "This transfer request has already been accepted.",
-        rule: "A transfer that has been accepted cannot be accepted again. (State Machine §6)",
+        rule: "A transfer that has been accepted cannot be accepted or cancelled. (State Machine §6)",
+        raw: errorStr,
+      };
+
+    case "TransferAlreadyCancelled":
+      return {
+        errorName: "TransferAlreadyCancelled",
+        message: "This transfer request has already been cancelled.",
+        rule: "A cancelled pending transfer cannot be accepted or cancelled again. Custody remains with the current custodian.",
         raw: errorStr,
       };
 
